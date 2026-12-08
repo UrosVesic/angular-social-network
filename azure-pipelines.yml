@@ -70,3 +70,55 @@ steps:
       echo "Image successfully pushed: ${IMAGE_URI}:${IMAGE_TAG}"
     displayName: 'Build Angular Docker image and push to ECR'
 
+
+  # Deploy Angular application to EC2
+  - task: SSH@0
+    displayName: 'Deploy Angular application to EC2'
+    inputs:
+      sshEndpoint: 'task6-ec2-ssh'
+      runOptions: 'inline'
+      interpreterCommand: '/bin/bash'
+      failOnStdErr: false
+      readyTimeout: "20000"
+      inline: |
+        set -euo pipefail
+
+        AWS_REGION='ap-southeast-1'
+        AWS_ACCOUNT_ID='617464676454'
+        ECR_REPOSITORY='angular-social-network'
+        IMAGE_TAG='$(Build.BuildId)'
+
+        REGISTRY="${AWS_ACCOUNT_ID}.dkr.ecr.${AWS_REGION}.amazonaws.com"
+        IMAGE_URI="${REGISTRY}/${ECR_REPOSITORY}"
+
+        echo "Authenticating EC2 with Amazon ECR..."
+
+        aws ecr get-login-password --region "$AWS_REGION" |
+          sudo docker login --username AWS --password-stdin "$REGISTRY"
+
+        echo "Pulling image: ${IMAGE_URI}:${IMAGE_TAG}"
+
+        sudo docker pull "${IMAGE_URI}:${IMAGE_TAG}"
+
+        # Remove saved ECR login credentials after pulling
+        sudo docker logout "$REGISTRY" || true
+
+        echo "Replacing the Task 6 container..."
+
+        if sudo docker ps -a --format '{{.Names}}' | grep -Fxq 'task6-angular-app'; then
+          sudo docker rm -f task6-angular-app
+        fi
+
+        sudo docker run -d \
+          --name task6-angular-app \
+          --restart unless-stopped \
+          -p 80:80 \
+          "${IMAGE_URI}:${IMAGE_TAG}"
+
+        echo "Checking deployed application..."
+
+        sudo docker ps --filter name=task6-angular-app
+
+        curl --fail --silent --show-error http://localhost/ > /dev/null
+
+        echo "Task 6 deployment completed successfully."
