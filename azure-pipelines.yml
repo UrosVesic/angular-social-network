@@ -1,0 +1,72 @@
+trigger:
+  branches:
+    include:
+      - task6/dockerize-angular
+
+# Use our Task 6 self-hosted agent
+pool:
+  name: Default
+  demands:
+    - Agent.Name -equals OPS-005-Task6
+
+variables:
+  AWS_REGION: ap-southeast-1
+  AWS_ACCOUNT_ID: '617464676454'
+  ECR_REPOSITORY: angular-social-network
+
+steps:
+  # Get source code from GitHub
+  - checkout: self
+    clean: true
+
+  # Verify our self-hosted agent and tools
+  - bash: |
+      set -euo pipefail
+
+      echo "Agent: $(Agent.Name)"
+
+      echo "Checking Docker..."
+      docker --version
+
+      echo "Checking AWS CLI..."
+      aws --version
+
+      echo "Checking AWS account..."
+      ACTUAL_ACCOUNT=$(aws sts get-caller-identity --query Account --output text)
+
+      echo "Authenticated AWS account: ${ACTUAL_ACCOUNT}"
+
+      if [ "${ACTUAL_ACCOUNT}" != "$(AWS_ACCOUNT_ID)" ]; then
+        echo "ERROR: Unexpected AWS account"
+        exit 1
+      fi
+    displayName: 'Verify self-hosted agent and AWS access'
+
+  # Build Angular Docker image and push to ECR
+  - bash: |
+      set -euo pipefail
+
+      REGISTRY="$(AWS_ACCOUNT_ID).dkr.ecr.$(AWS_REGION).amazonaws.com"
+      IMAGE_URI="${REGISTRY}/$(ECR_REPOSITORY)"
+      IMAGE_TAG="$(Build.BuildId)"
+
+      echo "Authenticating with Amazon ECR..."
+
+      aws ecr get-login-password --region "$(AWS_REGION)" \
+        | docker login --username AWS --password-stdin "${REGISTRY}"
+
+      echo "Building Angular Docker image..."
+
+      docker build \
+        --tag "${IMAGE_URI}:${IMAGE_TAG}" \
+        --tag "${IMAGE_URI}:latest" \
+        .
+
+      echo "Pushing Docker image to Amazon ECR..."
+
+      docker push "${IMAGE_URI}:${IMAGE_TAG}"
+      docker push "${IMAGE_URI}:latest"
+
+      echo "Image successfully pushed: ${IMAGE_URI}:${IMAGE_TAG}"
+    displayName: 'Build Angular Docker image and push to ECR'
+
